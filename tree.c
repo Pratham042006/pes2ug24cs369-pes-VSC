@@ -16,6 +16,8 @@
 #include <string.h>
 #include <dirent.h>
 #include <sys/stat.h>
+#include <errno.h>
+#include <inttypes.h>
 
 // ─── Mode Constants ─────────────────────────────────────────────────────────
 
@@ -157,6 +159,46 @@ static int write_tree_level(const Index *index, const char *prefix, ObjectID *id
     return rc;
 }
 
+static int load_index_for_tree(Index *index) {
+    index->count = 0;
+    FILE *f = fopen(INDEX_FILE, "r");
+    if (!f) {
+        if (errno == ENOENT) return 0;
+        return -1;
+    }
+
+    char line[2048];
+    while (fgets(line, sizeof(line), f)) {
+        if (index->count >= MAX_INDEX_ENTRIES) {
+            fclose(f);
+            return -1;
+        }
+
+        IndexEntry *e = &index->entries[index->count];
+        unsigned int mode = 0;
+        char hex[HASH_HEX_SIZE + 1];
+        if (sscanf(line, "%o %64s %" SCNu64 " %u %511[^\n]",
+                   &mode, hex, &e->mtime_sec, &e->size, e->path) != 5) {
+            fclose(f);
+            return -1;
+        }
+
+        if (hex_to_hash(hex, &e->hash) != 0) {
+            fclose(f);
+            return -1;
+        }
+        e->mode = mode;
+        index->count++;
+    }
+
+    if (ferror(f)) {
+        fclose(f);
+        return -1;
+    }
+    fclose(f);
+    return 0;
+}
+
 // Serialize a Tree struct into binary format for storage.
 // Caller must free(*data_out).
 // Returns 0 on success, -1 on error.
@@ -208,7 +250,7 @@ int tree_from_index(ObjectID *id_out) {
     if (!id_out) return -1;
 
     Index index;
-    if (index_load(&index) != 0) return -1;
+    if (load_index_for_tree(&index) != 0) return -1;
 
     return write_tree_level(&index, "", id_out);
 }
