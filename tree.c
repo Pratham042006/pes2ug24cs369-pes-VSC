@@ -98,6 +98,65 @@ static int subdir_index(char names[][256], int count, const char *name) {
     return -1;
 }
 
+static int write_tree_level(const Index *index, const char *prefix, ObjectID *id_out) {
+    Tree tree = {0};
+    char subdirs[MAX_TREE_ENTRIES][256];
+    int subdir_count = 0;
+    size_t prefix_len = strlen(prefix);
+
+    for (int i = 0; i < index->count; i++) {
+        const IndexEntry *ie = &index->entries[i];
+        if (!path_has_prefix(ie->path, prefix)) continue;
+
+        const char *rest = ie->path + prefix_len;
+        if (*rest == '\0') continue;
+
+        const char *slash = strchr(rest, '/');
+        if (!slash) {
+            if (tree.count >= MAX_TREE_ENTRIES) return -1;
+            TreeEntry *te = &tree.entries[tree.count++];
+            te->mode = ie->mode;
+            te->hash = ie->hash;
+            snprintf(te->name, sizeof(te->name), "%s", rest);
+        } else {
+            size_t name_len = (size_t)(slash - rest);
+            if (name_len == 0 || name_len >= 256) return -1;
+
+            char name[256];
+            memcpy(name, rest, name_len);
+            name[name_len] = '\0';
+
+            if (subdir_index(subdirs, subdir_count, name) == -1) {
+                if (subdir_count >= MAX_TREE_ENTRIES) return -1;
+                snprintf(subdirs[subdir_count++], 256, "%s", name);
+            }
+        }
+    }
+
+    for (int i = 0; i < subdir_count; i++) {
+        char child_prefix[768];
+        if (snprintf(child_prefix, sizeof(child_prefix), "%s%s/", prefix, subdirs[i]) >= (int)sizeof(child_prefix)) {
+            return -1;
+        }
+
+        ObjectID child_id;
+        if (write_tree_level(index, child_prefix, &child_id) != 0) return -1;
+
+        if (tree.count >= MAX_TREE_ENTRIES) return -1;
+        TreeEntry *te = &tree.entries[tree.count++];
+        te->mode = MODE_DIR;
+        te->hash = child_id;
+        snprintf(te->name, sizeof(te->name), "%s", subdirs[i]);
+    }
+
+    void *serialized = NULL;
+    size_t serialized_len = 0;
+    if (tree_serialize(&tree, &serialized, &serialized_len) != 0) return -1;
+    int rc = object_write(OBJ_TREE, serialized, serialized_len, id_out);
+    free(serialized);
+    return rc;
+}
+
 // Serialize a Tree struct into binary format for storage.
 // Caller must free(*data_out).
 // Returns 0 on success, -1 on error.
