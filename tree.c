@@ -86,6 +86,18 @@ static int compare_tree_entries(const void *a, const void *b) {
     return strcmp(((const TreeEntry *)a)->name, ((const TreeEntry *)b)->name);
 }
 
+static int path_has_prefix(const char *path, const char *prefix) {
+    size_t plen = strlen(prefix);
+    return strncmp(path, prefix, plen) == 0;
+}
+
+static int subdir_index(char names[][256], int count, const char *name) {
+    for (int i = 0; i < count; i++) {
+        if (strcmp(names[i], name) == 0) return i;
+    }
+    return -1;
+}
+
 // Serialize a Tree struct into binary format for storage.
 // Caller must free(*data_out).
 // Returns 0 on success, -1 on error.
