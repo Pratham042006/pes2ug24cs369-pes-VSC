@@ -25,6 +25,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <inttypes.h>
+#include <limits.h>
 
 int object_write(ObjectType type, const void *data, size_t len, ObjectID *id_out);
 
@@ -202,7 +203,9 @@ int index_save(const Index *index) {
     qsort(sorted.entries, sorted.count, sizeof(IndexEntry), compare_index_entries);
 
     char tmp_path[512];
-    snprintf(tmp_path, sizeof(tmp_path), "%s.tmp", INDEX_FILE);
+    if (snprintf(tmp_path, sizeof(tmp_path), "%s.tmp", INDEX_FILE) >= (int)sizeof(tmp_path)) {
+        return -1;
+    }
 
     FILE *f = fopen(tmp_path, "w");
     if (!f) return -1;
@@ -252,10 +255,12 @@ int index_save(const Index *index) {
 // Returns 0 on success, -1 on error.
 int index_add(Index *index, const char *path) {
     if (!index || !path) return -1;
+    if (strlen(path) >= sizeof(index->entries[0].path)) return -1;
 
     struct stat st;
     if (stat(path, &st) != 0 || !S_ISREG(st.st_mode)) return -1;
     if (st.st_size < 0) return -1;
+    if ((uint64_t)st.st_size > UINT32_MAX) return -1;
 
     FILE *f = fopen(path, "rb");
     if (!f) return -1;
@@ -290,7 +295,7 @@ int index_add(Index *index, const char *path) {
     entry->hash = blob_id;
     entry->mtime_sec = (uint64_t)st.st_mtime;
     entry->size = (uint32_t)st.st_size;
-    snprintf(entry->path, sizeof(entry->path), "%s", path);
+    strcpy(entry->path, path);
 
     return index_save(index);
 }
