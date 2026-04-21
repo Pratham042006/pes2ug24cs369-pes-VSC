@@ -105,7 +105,7 @@ static const char *object_type_name(ObjectType type) {
 // Returns 0 on success, -1 on error.
 int object_write(ObjectType type, const void *data, size_t len, ObjectID *id_out) {
     const char *type_name = object_type_name(type);
-    if (!type_name || !data || !id_out) return -1;
+    if (!type_name || !id_out || (!data && len > 0)) return -1;
 
     char header[64];
     int n = snprintf(header, sizeof(header), "%s %zu", type_name, len);
@@ -130,14 +130,20 @@ int object_write(ObjectType type, const void *data, size_t len, ObjectID *id_out
     char tmp_path[640];
 
     hash_to_hex(id_out, hex);
-    snprintf(shard_dir, sizeof(shard_dir), "%s/%.2s", OBJECTS_DIR, hex);
+    if (snprintf(shard_dir, sizeof(shard_dir), "%s/%.2s", OBJECTS_DIR, hex) >= (int)sizeof(shard_dir)) {
+        free(full);
+        return -1;
+    }
     if (mkdir(shard_dir, 0755) != 0 && errno != EEXIST) {
         free(full);
         return -1;
     }
 
     object_path(id_out, final_path, sizeof(final_path));
-    snprintf(tmp_path, sizeof(tmp_path), "%s/.tmp-%ld-%d", shard_dir, (long)getpid(), rand());
+    if (snprintf(tmp_path, sizeof(tmp_path), "%s/.tmp-%ld-%d", shard_dir, (long)getpid(), rand()) >= (int)sizeof(tmp_path)) {
+        free(full);
+        return -1;
+    }
 
     int fd = open(tmp_path, O_CREAT | O_WRONLY | O_TRUNC, 0644);
     if (fd < 0) {
@@ -170,9 +176,12 @@ int object_write(ObjectType type, const void *data, size_t len, ObjectID *id_out
     }
 
     if (rename(tmp_path, final_path) != 0) {
+        if (access(final_path, F_OK) != 0) {
+            unlink(tmp_path);
+            free(full);
+            return -1;
+        }
         unlink(tmp_path);
-        free(full);
-        return -1;
     }
 
     int dfd = open(shard_dir, O_RDONLY | O_DIRECTORY);
